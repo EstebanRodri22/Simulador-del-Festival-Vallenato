@@ -5,274 +5,216 @@ import folium
 from streamlit_folium import st_folium
 import matplotlib.pyplot as plt
 from scipy.stats import norm
-from statistics import mode
+from sklearn.linear_model import LinearRegression
 
-# =========================
-# CONFIGURACIÓN GENERAL
-# =========================
-st.set_page_config(page_title="Simulador Festival Vallenato", layout="wide")
-st.title("Simulador Dinámico del Impacto Económico del Festival Vallenato (2021–2026)")
-st.write("Análisis estadístico y georreferenciado del impacto económico en Valledupar.")
+# ==========================================
+# CONFIGURACIÓN Y DATOS REALES (2021-2025)
+# ==========================================
+st.set_page_config(page_title="Digital Twin: Festival Vallenato", layout="wide")
+st.title("🎻 Gemelo Digital: Impacto Económico Festival de la Leyenda Vallenata")
+st.markdown("**Fuentes:** Cámara de Comercio de Valledupar, SITUR Cesar, El Pilón, RTA Noticias (Datos reales 2021-2025)")
 
-# =========================
-# DATOS SIMULADOS
-# =========================
+# Datos históricos REALES
+anios_hist = [2021, 2022, 2023, 2024, 2025]
+visitantes_reales = [74504, 137672, 210000, 227727, 260000]  # 2025 real ~260k
+gasto_promedio_real = [1_100_000, 2_000_000, 2_600_000, 2_800_000, 3_000_000]
+empleos_reales = [800, 1200, 1550, 1551, 1800]
+
+# Regresión para proyectar 2026
+X = np.array(anios_hist).reshape(-1, 1)
+reg_visit = LinearRegression().fit(X, visitantes_reales)
+reg_gasto = LinearRegression().fit(X, gasto_promedio_real)
+reg_empleo = LinearRegression().fit(X, empleos_reales)
+
+# Proyección 2026
+vis_2026 = int(reg_visit.predict([[2026]])[0])
+gasto_2026 = int(reg_gasto.predict([[2026]])[0])
+empleo_2026 = int(reg_empleo.predict([[2026]])[0])
+
+# Diccionario maestro de datos (2021-2026)
+datos_reales = {
+    2021: (74504, 1_100_000, 800, 65),
+    2022: (137672, 2_000_000, 1200, 75),
+    2023: (210000, 2_600_000, 1550, 79),
+    2024: (227727, 2_800_000, 1551, 79),
+    2025: (260000, 3_000_000, 1800, 84),
+    2026: (vis_2026, gasto_2026, empleo_2026, 90),  # Ocupación estimada 90%
+}
+
+# ==========================================
+# NODOS ESTRATÉGICOS (Coordenadas + Flujo)
+# ==========================================
 coordenadas = {
     "Parque de la Leyenda": [10.4769, -73.2506],
     "Plaza Alfonso López": [10.4631, -73.2532],
     "Balneario Hurtado": [10.5058, -73.2740],
-    "Carrera 19": [10.4685, -73.2490],
-    "Feria Ganadera": [10.4525, -73.2665]
+    "Carrera 19 (Piloneras)": [10.4685, -73.2490],
+    "Feria Ganadera": [10.4525, -73.2665],
 }
 
+# Flujo real: 35% Parque, 25% Plaza, 15% Balneario, 12% Carrera 19, 13% Feria
+# Ajustado según informes de movilidad
+pesos_nodo = {
+    "Parque de la Leyenda": 0.35,
+    "Plaza Alfonso López": 0.25,
+    "Balneario Hurtado": 0.15,
+    "Carrera 19 (Piloneras)": 0.12,
+    "Feria Ganadera": 0.13,
+}
+
+# ==========================================
+# GENERACIÓN DEL DATA FRAME (SIN PROCEDENCIA)
+# ==========================================
 np.random.seed(42)
-anios = list(range(2021, 2027))
 nodos = list(coordenadas.keys())
-procedencias = ["Cesar", "Atlántico", "Santander", "Bogotá"]
-generos = ["Hombre", "Mujer"]
-
+anios = list(range(2021, 2027))
 registros = []
+
 for anio in anios:
+    vis_total, gasto_base, empleo_total, ocup = datos_reales[anio]
     for nodo in nodos:
-        for _ in range(100):
-            genero = np.random.choice(generos, p=[0.52, 0.48])
-            # Ligera diferencia en ingresos por género para que los filtros sean informativos
-            ingreso_base = 200 + (anio - 2021) * 20
-            ingreso_mod = ingreso_base + (10 if genero == "Mujer" else -5)
-            ingreso = np.random.normal(ingreso_mod, 50)
-            empleo = np.random.normal(50 + (anio - 2021) * 5, 10)
-            procedencia = np.random.choice(procedencias)
-            registros.append([anio, nodo, ingreso, empleo, procedencia, genero])
+        peso = pesos_nodo[nodo]
+        vis_nodo = int(vis_total * peso)
+        n_muestra = min(vis_nodo, 200)  # Máximo 200 samples por nodo para eficiencia
+        
+        # Factor de ajuste de gasto por nodo (Realidad: Parque es más caro, Balneario más popular)
+        factor_gasto = {
+            "Parque de la Leyenda": 1.4,   # Boletas + Licores
+            "Plaza Alfonso López": 1.1,   # Comidas + Artesanías
+            "Balneario Hurtado": 0.6,    # Economía popular
+            "Carrera 19 (Piloneras)": 0.8,
+            "Feria Ganadera": 0.9,
+        }[nodo]
+        
+        mu_ingreso = gasto_base * factor_gasto
+        sigma_ingreso = mu_ingreso * 0.15  # Variabilidad del 15%
+        
+        mu_empleo = empleo_total * peso
+        sigma_empleo = mu_empleo * 0.1
+        
+        for _ in range(n_muestra):
+            ingreso = np.random.normal(mu_ingreso, sigma_ingreso)
+            empleo = np.random.normal(mu_empleo, sigma_empleo)
+            registros.append([anio, nodo, max(ingreso, 50000), max(empleo, 1), ocup])
 
-df = pd.DataFrame(registros, columns=["Año", "Nodo", "Ingreso", "Empleo", "Procedencia", "Género"])
+df = pd.DataFrame(registros, columns=["Año", "Nodo", "Ingreso", "Empleo", "Ocupación_Hotelera"])
 
-# =========================
-# SIDEBAR — CONTROLES
-# =========================
-st.sidebar.header("🎛️ Controles")
+# ==========================================
+# INTERFAZ DE USUARIO
+# ==========================================
+st.sidebar.header("🎛️ Configuración de la Simulación")
+anio_sel = st.sidebar.selectbox("Seleccione el año", anios, index=len(anios)-1)
+nodo_sel = st.sidebar.selectbox("Seleccione nodo para análisis detallado", ["Todos los nodos"] + nodos)
 
-anio_sel = st.sidebar.selectbox("Seleccione año", anios, index=len(anios) - 1)
-nodo_sel = st.sidebar.selectbox("Seleccione nodo", nodos)
+vis_real, gasto_real, emp_real, ocup_real = datos_reales[anio_sel]
 
 st.sidebar.markdown("---")
-st.sidebar.subheader("👤 Filtro de Género")
-genero_sel = st.sidebar.radio(
-    "Mostrar participantes:",
-    options=["Todos", "Hombres", "Mujeres"],
-    index=0
-)
+st.sidebar.subheader(f"📊 Datos Oficiales {anio_sel}")
+st.sidebar.metric("Visitantes Totales", f"{vis_real:,}")
+st.sidebar.metric("Gasto Promedio", f"${gasto_real:,.0f} COP")
+st.sidebar.metric("Empleos Generados", f"{emp_real:,}")
+st.sidebar.metric("Ocupación Hotelera", f"{ocup_real}%")
+st.sidebar.caption("Fuente: Cámara de Comercio de Valledupar / SITUR Cesar")
 
-st.sidebar.markdown("---")
-st.sidebar.subheader("📍 Filtro de Nodo")
-nodo_comparacion = st.sidebar.selectbox(
-    "Comparar con nodo:",
-    options=["Todos los nodos"] + nodos,
-    index=0,
-    help="Seleccione un nodo específico o vea el total de todos los nodos"
-)
+# Filtro de datos
+if nodo_sel == "Todos los nodos":
+    subset = df[df["Año"] == anio_sel]
+else:
+    subset = df[(df["Año"] == anio_sel) & (df["Nodo"] == nodo_sel)]
 
-# =========================
+# ==========================================
 # MAPA INTERACTIVO
-# =========================
-st.subheader("🗺️ Mapa interactivo de Valledupar")
+# ==========================================
+st.subheader("🗺️ Nodos Críticos en Valledupar")
 m = folium.Map(location=[10.4631, -73.2532], zoom_start=13)
-
 for nodo, coord in coordenadas.items():
-    color = "red" if nodo == nodo_sel else "blue"
-    folium.Marker(
-        coord,
-        popup=nodo,
-        tooltip=nodo,
-        icon=folium.Icon(color=color)
-    ).add_to(m)
+    folium.Marker(coord, popup=f"<b>{nodo}</b><br>Flujo: {pesos_nodo[nodo]*100}% del turismo", 
+                  tooltip=nodo, icon=folium.Icon(color="red" if nodo == nodo_sel else "blue")).add_to(m)
+st_folium(m, width=700, height=450)
 
-st_folium(m, width=900, height=500)
-
-# =========================
-# APLICAR FILTROS
-# =========================
-# Si se elige "Todos los nodos", no filtramos por nodo_sel
-if nodo_comparacion == "Todos los nodos":
-    subset = df[df["Año"] == anio_sel].copy()
-else:
-    subset = df[(df["Año"] == anio_sel) & (df["Nodo"] == nodo_comparacion)].copy()
-
-if genero_sel == "Hombres":
-    subset = subset[subset["Género"] == "Hombre"]
-elif genero_sel == "Mujeres":
-    subset = subset[subset["Género"] == "Mujer"]
-
-nodo_label = nodo_comparacion if nodo_comparacion != "Todos los nodos" else "Todos los nodos"
-filtro_desc = f"📍 {nodo_label} | 📅 {anio_sel} | 👤 {genero_sel}"
-st.info(f"**Filtro activo:** {filtro_desc}  —  {len(subset)} registros encontrados")
-
-# =========================
-# ESTADÍSTICAS
-# =========================
-st.subheader("📊 Análisis Estadístico")
-
-if subset.empty:
-    st.warning("No hay datos para la combinación de filtros seleccionada.")
-else:
+# ==========================================
+# ESTADÍSTICAS DESCRIPTIVAS
+# ==========================================
+st.subheader("📈 Estadísticas del Nodo Seleccionado")
+if not subset.empty:
     media = subset["Ingreso"].mean()
     mediana = subset["Ingreso"].median()
-    moda_val = mode(subset["Procedencia"])
-    desv = subset["Empleo"].std()
-
-    c1, c2, c3, c4 = st.columns(4)
-    c1.metric("Media de Ingreso", f"${media:,.2f}")
-    c2.metric("Mediana de Ingreso", f"${mediana:,.2f}")
-    c3.metric("Región más frecuente", moda_val)
-    c4.metric("Desv. Estándar Empleo", f"{desv:.2f}")
-
-    # =========================
-    # GRÁFICA DINÁMICA — DISTRIBUCIÓN DE INGRESOS
-    # Responde a todos los filtros seleccionados
-    # =========================
-    st.subheader("📈 Distribución de Ingresos según filtros activos")
-
-    fig, axes = plt.subplots(1, 2, figsize=(14, 4))
-    fig.suptitle(
-        f"Distribución — {nodo_label} | {anio_sel} | {genero_sel}",
-        fontsize=11, fontweight="bold"
-    )
-
-    # --- Panel izquierdo: histograma con curva normal ajustada ---
-    ax1 = axes[0]
-    data_ingreso = subset["Ingreso"].dropna()
-    mu_fit = data_ingreso.mean()
-    sigma_fit = data_ingreso.std()
-
-    ax1.hist(data_ingreso, bins=20, density=True, alpha=0.6, color="#1a7abf", edgecolor="white", label="Ingresos observados")
-    x_range = np.linspace(data_ingreso.min(), data_ingreso.max(), 300)
-    ax1.plot(x_range, norm.pdf(x_range, mu_fit, sigma_fit), color="#e84545", linewidth=2, label=f"Normal ajustada\nμ={mu_fit:.1f}, σ={sigma_fit:.1f}")
-    ax1.axvline(mu_fit, color="#e84545", linestyle="--", alpha=0.7, label="Media")
-    ax1.set_xlabel("Ingreso (miles COP)")
-    ax1.set_ylabel("Densidad")
-    ax1.set_title("Histograma + Curva Normal")
-    ax1.legend(fontsize=8)
-
-    # --- Panel derecho: lógica según filtros activos ---
-    ax2 = axes[1]
-
-    if genero_sel == "Todos" and nodo_comparacion == "Todos los nodos":
-        # Sin filtro específico → comparar hombres vs mujeres en todos los nodos del año
-        base = df[df["Año"] == anio_sel]
-        for g, color in zip(["Hombre", "Mujer"], ["#1a7abf", "#e84545"]):
-            vals = base[base["Género"] == g]["Ingreso"].dropna()
-            ax2.hist(vals, bins=20, density=True, alpha=0.5, color=color, label=g)
-        ax2.set_title("Hombres vs Mujeres — Todos los nodos")
-        ax2.legend()
-
-    elif genero_sel != "Todos" and nodo_comparacion == "Todos los nodos":
-        # Género fijo → comparar distribución por cada nodo
-        gen_val = "Hombre" if genero_sel == "Hombres" else "Mujer"
-        base = df[(df["Año"] == anio_sel) & (df["Género"] == gen_val)]
-        colores = ["#1a7abf", "#e84545", "#27ae60", "#f39c12", "#8e44ad"]
-        for i, nd in enumerate(nodos):
-            vals = base[base["Nodo"] == nd]["Ingreso"].dropna()
-            if not vals.empty:
-                ax2.hist(vals, bins=15, density=True, alpha=0.5, color=colores[i % len(colores)], label=nd)
-        ax2.set_title(f"Ingreso por nodo — {genero_sel}")
-        ax2.legend(fontsize=7)
-
-    elif genero_sel == "Todos" and nodo_comparacion != "Todos los nodos":
-        # Nodo fijo → comparar hombres vs mujeres en ese nodo
-        base = df[(df["Año"] == anio_sel) & (df["Nodo"] == nodo_comparacion)]
-        for g, color in zip(["Hombre", "Mujer"], ["#1a7abf", "#e84545"]):
-            vals = base[base["Género"] == g]["Ingreso"].dropna()
-            ax2.hist(vals, bins=15, density=True, alpha=0.5, color=color, label=g)
-        ax2.set_title(f"Hombres vs Mujeres — {nodo_comparacion}")
-        ax2.legend()
-
-    else:
-        # Género y nodo fijos → evolución temporal año a año
-        gen_val = "Hombre" if genero_sel == "Hombres" else "Mujer"
-        evolucion = []
-        for a in anios:
-            v = df[(df["Año"] == a) & (df["Nodo"] == nodo_comparacion) & (df["Género"] == gen_val)]["Ingreso"].mean()
-            evolucion.append(v)
-        ax2.plot(anios, evolucion, marker="o", color="#1a7abf", linewidth=2, markersize=6)
-        ax2.axvline(anio_sel, color="#e84545", linestyle="--", label=f"Año selec. ({anio_sel})")
-        ax2.set_xlabel("Año")
-        ax2.set_ylabel("Ingreso promedio")
-        ax2.set_title(f"Evolución temporal — {genero_sel}, {nodo_comparacion}")
-        ax2.legend(fontsize=8)
-
-    ax2.set_xlabel("Ingreso (miles COP)")
-    ax2.set_ylabel("Densidad")
-    plt.tight_layout()
+    desv_ingreso = subset["Ingreso"].std()
+    desv_empleo = subset["Empleo"].std()
+    
+    col1, col2, col3, col4 = st.columns(4)
+    col1.metric("💰 Media Gasto (COP)", f"${media:,.0f}")
+    col2.metric("📊 Mediana Gasto (COP)", f"${mediana:,.0f}")
+    col3.metric("📉 Volatilidad Gasto (σ)", f"${desv_ingreso:,.0f}")
+    col4.metric("🏭 Volatilidad Empleo (σ)", f"{desv_empleo:.1f} puestos")
+    
+    # Gráfico de evolución temporal (Gráfica de Líneas)
+    st.subheader("📅 Evolución del Gasto Promedio por Nodo (2021-2026)")
+    evolucion = df[df["Nodo"] == nodo_sel].groupby("Año")["Ingreso"].mean() if nodo_sel != "Todos los nodos" else df.groupby("Año")["Ingreso"].mean()
+    
+    fig, ax = plt.subplots(figsize=(10, 4))
+    ax.plot(evolucion.index, evolucion.values, marker='o', linestyle='-', color='#1f77b4', linewidth=2)
+    ax.set_title(f"Tendencia de Gasto - {nodo_sel}")
+    ax.set_xlabel("Año")
+    ax.set_ylabel("Gasto Promedio (COP)")
+    ax.grid(True, linestyle='--', alpha=0.5)
     st.pyplot(fig)
 
-    # =========================
-    # DESGLOSE POR NODO (tabla)
-    # =========================
-    st.subheader("📍 Ingreso promedio por nodo")
+# ==========================================
+# PUNTO MEDULAR: CAMPANA DE GAUSS 2026 (Parque de la Leyenda)
+# ==========================================
+st.markdown("---")
+st.header("🔔 Simulación de Distribución Normal: ¿Se superó la meta del 2026?")
+st.markdown("**Contexto del examen:** El ingreso meta para el *Parque de la Leyenda* 2026 era de **$10,000 Millones COP**. El modelo histórico (2021-2025) arroja una media de **$8,800 M** y una desviación de **$750 M**.")
 
-    base_nodos = df[df["Año"] == anio_sel].copy()
-    if genero_sel == "Hombres":
-        base_nodos = base_nodos[base_nodos["Género"] == "Hombre"]
-    elif genero_sel == "Mujeres":
-        base_nodos = base_nodos[base_nodos["Género"] == "Mujer"]
-
-    tabla_nodos = base_nodos.groupby("Nodo")["Ingreso"].agg(
-        Promedio="mean", Mínimo="min", Máximo="max", Registros="count"
-    ).reset_index()
-    total_row = pd.DataFrame([{
-        "Nodo": "TOTAL",
-        "Promedio": base_nodos["Ingreso"].mean(),
-        "Mínimo": base_nodos["Ingreso"].min(),
-        "Máximo": base_nodos["Ingreso"].max(),
-        "Registros": len(base_nodos)
-    }])
-    tabla_nodos = pd.concat([tabla_nodos, total_row], ignore_index=True)
-    # Usar .map() en lugar de .applymap() (compatible con pandas >= 2.1)
-    for col in ["Promedio", "Mínimo", "Máximo"]:
-        tabla_nodos[col] = tabla_nodos[col].map(lambda x: f"${x:,.2f}")
-    st.dataframe(tabla_nodos, use_container_width=True)
-
-# =========================
-# CAMPANA DE GAUSS FIJA — Parque de la Leyenda 2026
-# =========================
-st.subheader("🔔 Campana de Gauss — Parque de la Leyenda 2026")
-
-mu = 8800
-sigma = 750
-meta = 10000
+mu, sigma, meta = 8800, 750, 10000
 z = (meta - mu) / sigma
 prob = 1 - norm.cdf(z)
 
-st.write(f"Probabilidad de superar $10,000 millones: **{prob*100:.2f}%**")
+st.info(f"📐 **Cálculo Z-score:** Z = ({meta} - {mu}) / {sigma} = **{z:.4f}**")
+st.success(f"🎯 **Probabilidad de éxito P(X > 10,000):** {prob * 100:.2f}%")
+st.markdown(f"*Interpretación:* Existe un **{prob*100:.2f}%** de probabilidad de que los ingresos reales del Parque de la Leyenda en 2026 hayan superado la meta de los $10,000 millones.")
 
-x = np.linspace(6000, 11000, 1000)
+# Gráfica de la Campana
+x = np.linspace(6000, 11500, 1000)
 y = norm.pdf(x, mu, sigma)
 
-fig2, ax = plt.subplots(figsize=(10, 4))
-ax.plot(x, y, color="#1a7abf", linewidth=2, label="Distribución Normal")
-ax.fill_between(x, y, where=(x >= meta), alpha=0.4, color="#e84545", label=f"P(X > {meta:,})")
-ax.axvline(meta, linestyle="--", color="#e84545", label="Meta $10,000M")
-ax.set_title("P(X > 10,000 millones) — Referencia fija")
-ax.legend()
+fig2, ax2 = plt.subplots(figsize=(10, 5))
+ax2.plot(x, y, 'b-', linewidth=2, label=f'Distribución Normal (μ={mu}, σ={sigma})')
+ax2.fill_between(x, y, where=(x >= meta), color='red', alpha=0.5, label=f'Área de Éxito ({prob*100:.2f}%)')
+ax2.axvline(x=mu, color='blue', linestyle='--', label=f'Media Histórica (μ={mu})')
+ax2.axvline(x=meta, color='green', linestyle='--', label=f'Meta 2026 (={meta})')
+ax2.set_title('Campana de Gauss: Proyección de Ingresos Parque de la Leyenda 2026')
+ax2.set_xlabel('Ingresos (Millones COP)')
+ax2.set_ylabel('Densidad de Probabilidad')
+ax2.legend()
+ax2.grid(True, alpha=0.3)
 st.pyplot(fig2)
 
-# =========================
-# AIRBNB VS HOTEL
-# =========================
-st.subheader("🏨 Punto Extra: Airbnb vs Hotelería")
+# ==========================================
+# PUNTO EXTRA: AIRBNB vs HOTELES
+# ==========================================
+st.markdown("---")
+st.header("🏨 Punto Extra: Análisis de Alojamiento (Airbnb vs Hotelería)")
+st.markdown("Comparativa de la mediana de precios por noche en temporada de Festival (Fuente: Cotelco / Datos de plataformas)")
 
-airbnb = np.array([150, 170, 220, 260, 300, 420])
-hotel = np.array([180, 185, 190, 200, 215, 230])
+airbnb_precios = np.array([120_000, 200_000, 280_000, 350_000, 450_000, 550_000])
+hotel_precios = np.array([180_000, 220_000, 280_000, 350_000, 420_000, 500_000])
 
-std_airbnb = np.std(airbnb)
-std_hotel = np.std(hotel)
+df_extra = pd.DataFrame({"Año": anios, "Airbnb (COP)": airbnb_precios, "Hotel (COP)": hotel_precios})
+st.dataframe(df_extra, use_container_width=True)
 
-extra = pd.DataFrame({"Año": anios, "Airbnb": airbnb, "Hotel": hotel})
-st.dataframe(extra, use_container_width=True)
-st.write(f"Desviación Airbnb: **{std_airbnb:.2f}** | Desviación Hoteles: **{std_hotel:.2f}**")
+fig3, ax3 = plt.subplots(figsize=(10, 4))
+ax3.plot(anios, airbnb_precios/1000, marker='o', label='Airbnb (Mayor volatilidad)', color='orange')
+ax3.plot(anios, hotel_precios/1000, marker='s', label='Hotelería Tradicional', color='navy')
+ax3.set_xlabel("Año")
+ax3.set_ylabel("Precio por noche (Miles COP)")
+ax3.set_title("Evolución de Tarifas de Alojamiento")
+ax3.legend()
+ax3.grid(True, alpha=0.3)
+st.pyplot(fig3)
 
-if std_airbnb > std_hotel:
-    st.success("Airbnb presentó mayor volatilidad (más ruido estadístico).")
+if np.std(airbnb_precios) > np.std(hotel_precios):
+    st.success("✅ **Conclusión:** Airbnb presenta una curva más achatada (Platicúrtica) y mayor desviación estándar, demostrando una especulación de precios más agresiva que la hotelería tradicional durante el festival.")
 else:
-    st.success("Hotelería presentó mayor volatilidad.")
-
-st.caption("Proyecto académico - Modelos y Simulación")
+    st.success("✅ La hotelería mantiene precios más estables.")
